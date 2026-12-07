@@ -114,6 +114,12 @@
   #list .dot { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(0,0,0,.25); flex: none; }
   #list .en { color: var(--muted); font-size: 12px; margin-left: auto; }
   .foot { font-size: 11px; color: var(--muted); line-height: 1.5; }
+  #toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: #fff;
+    padding: 10px 16px; border-radius: 8px; font-size: 14px; z-index: 20; display: none; max-width: 90vw;
+    box-shadow: 0 6px 20px rgba(0,0,0,.25);
+  }
+  #toast button { margin-left: 10px; padding: 3px 10px; font-size: 13px; }
   kbd { font-family: inherit; font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
 </style>
 </head>
@@ -165,6 +171,7 @@
   </aside>
 </main>
 
+<div id="toast" role="status"></div>
 <script src="europe-data.js"></script>
 <script>
 (() => {
@@ -464,8 +471,8 @@
   document.getElementById("undo").onclick = undo;
   document.getElementById("clear").onclick = () => {
     if (!Object.keys(state.fills).length) return;
-    if (!confirm("確定要清除地圖上所有顏色嗎？（可以按「復原」救回）")) return;
     snapshot(); state.fills = {}; save(); renderAll();
+    toast("已清除全部顏色。", "復原", undo);
   };
   document.getElementById("exportJson").onclick = () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
@@ -481,10 +488,19 @@
       snapshot();
       state = Object.assign({ labels: true, en: false, title: "" }, s);
       active = 0; save(); renderAll();
-    } catch { alert("這個檔案不是有效的地圖存檔。"); }
+    } catch { toast("這個檔案不是有效的地圖存檔。"); }
     fileEl.value = "";
   };
-  function download(blob, name) {
+  // 在 Claude 分享連結中使用平台的下載功能；直接開檔案時用一般下載
+  const downloadsReady = window.claude && window.claude.use ? window.claude.use("downloads").catch(() => null) : Promise.resolve(null);
+  async function download(blob, name) {
+    const dl = await downloadsReady;
+    if (dl) {
+      try { await dl.save({ filename: name, data: blob }); toast("已下載：" + name); }
+      catch (e) { if (!e || e.code !== "declined") toast("無法下載檔案，請改用電腦瀏覽器開啟。"); }
+      return;
+    }
+    if (window.claude) { toast("這個檢視畫面無法下載檔案。"); return; }
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
@@ -540,6 +556,22 @@
       if (g.measureText(cur + ch).width > max && cur) { lines.push(cur); cur = ch; } else cur += ch;
     }
     lines.push(cur); return lines;
+  }
+
+  // ---------- 提示訊息 ----------
+  const toastEl = document.getElementById("toast");
+  let toastTimer;
+  function toast(msg, actionLabel, action) {
+    toastEl.textContent = msg;
+    if (actionLabel) {
+      const b = document.createElement("button");
+      b.textContent = actionLabel;
+      b.onclick = () => { toastEl.style.display = "none"; action(); };
+      toastEl.appendChild(b);
+    }
+    toastEl.style.display = "block";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.style.display = "none", 5000);
   }
 
   // ---------- 鍵盤 ----------
