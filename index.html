@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>歐洲地圖著色工具</title>
+<style>
+  :root {
+    --bg: #f4f1ea;
+    --panel: #ffffff;
+    --ink: #1f2933;
+    --muted: #6b7280;
+    --line: #e5e1d8;
+    --sea: #dbe9f3;
+    --land: #fbfaf7;
+    --border: #3b4652;
+    --accent: #2563eb;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+    background: var(--bg); color: var(--ink);
+    display: grid; grid-template-rows: auto 1fr; min-height: 100vh;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; padding: 10px 18px;
+    border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  header h1 { font-size: 15px; margin: 0; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  #title {
+    flex: 1; font: inherit; font-size: 20px; font-weight: 700; border: 1px solid transparent;
+    border-radius: 6px; padding: 4px 8px; background: transparent; color: var(--ink); min-width: 0;
+  }
+  #title:hover { border-color: var(--line); }
+  #title:focus { outline: none; border-color: var(--accent); background: #fff; }
+  main { display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } aside { max-height: none; } }
+
+  /* 地圖 */
+  #mapWrap { position: relative; min-height: 420px; overflow: hidden; background: var(--sea); }
+  #map { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; user-select: none; }
+  #map.panning { cursor: grabbing; }
+  .grat { fill: none; stroke: #bcd3e3; stroke-width: .6; vector-effect: non-scaling-stroke; }
+  .bg { fill: #e9e6df; stroke: #b9b4aa; stroke-width: .6; vector-effect: non-scaling-stroke; }
+  .country { fill: var(--land); stroke: var(--border); stroke-width: 1.1; stroke-linejoin: round;
+    vector-effect: non-scaling-stroke; transition: fill .12s; }
+  .country.hover, .micro.hover { stroke: #000; stroke-width: 2.4; }
+  .micro { fill: var(--land); stroke: var(--border); stroke-width: 1.1; vector-effect: non-scaling-stroke; }
+  .labels text {
+    font-size: 9px; fill: #222; text-anchor: middle; dominant-baseline: middle; pointer-events: none;
+    paint-order: stroke; stroke: rgba(255,255,255,.85); stroke-width: 2.4px; stroke-linejoin: round;
+    font-weight: 600;
+  }
+  .labels text.small { font-size: 6.5px; }
+  .labels.hidden { display: none; }
+
+  #tip {
+    position: absolute; pointer-events: none; background: rgba(17,24,39,.9); color: #fff;
+    padding: 5px 9px; border-radius: 6px; font-size: 13px; white-space: nowrap; display: none;
+    transform: translate(12px, 12px); z-index: 5;
+  }
+  #tip small { color: #cbd5e1; margin-left: 6px; }
+  .zoom { position: absolute; left: 12px; top: 12px; display: flex; flex-direction: column; gap: 4px; }
+  .zoom button { width: 34px; height: 34px; font-size: 18px; padding: 0; }
+  .hint { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: #4b5563;
+    background: rgba(255,255,255,.75); padding: 4px 8px; border-radius: 6px; }
+
+  /* 側欄 */
+  aside {
+    background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto;
+    padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 18px; max-height: calc(100vh - 57px);
+  }
+  aside h2 { font-size: 13px; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; font-weight: 700; }
+  button {
+    font: inherit; font-size: 14px; border: 1px solid var(--line); background: #fff; color: var(--ink);
+    border-radius: 8px; padding: 7px 10px; cursor: pointer;
+  }
+  button:hover { background: #f6f5f1; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .legend { display: flex; flex-direction: column; gap: 6px; }
+  .row {
+    display: grid; grid-template-columns: 28px 1fr auto auto; align-items: center; gap: 8px;
+    padding: 5px 6px; border-radius: 8px; border: 2px solid transparent;
+  }
+  .row.active { border-color: var(--accent); background: #eff4ff; }
+  .swatch {
+    width: 28px; height: 28px; border-radius: 6px; border: 1px solid rgba(0,0,0,.2); position: relative;
+    cursor: pointer; overflow: hidden;
+  }
+  .swatch input { position: absolute; inset: -6px; width: 40px; height: 40px; opacity: 0; cursor: pointer; }
+  .row .label { font: inherit; font-size: 14px; border: 1px solid transparent; border-radius: 6px;
+    padding: 4px 6px; min-width: 0; background: transparent; }
+  .row .label:hover { border-color: var(--line); }
+  .row .label:focus { outline: none; border-color: var(--accent); background: #fff; }
+  .row .count { font-size: 12px; color: var(--muted); min-width: 20px; text-align: right; }
+  .row .del { border: none; background: none; color: #9ca3af; padding: 2px 4px; font-size: 16px; }
+  .row .del:hover { color: #dc2626; }
+  .row.eraser .swatch {
+    background: repeating-linear-gradient(45deg, #fff 0 4px, #e5e7eb 4px 8px); cursor: default;
+  }
+  .add { margin-top: 4px; width: 100%; color: var(--muted); border-style: dashed; }
+
+  .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .tools label { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; font-size: 14px; cursor: pointer; }
+
+  #search { width: 100%; font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; }
+  #list { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; }
+  #list li {
+    display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 14px;
+  }
+  #list li:hover { background: #f6f5f1; }
+  #list .dot { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(0,0,0,.25); flex: none; }
+  #list .en { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .foot { font-size: 11px; color: var(--muted); line-height: 1.5; }
+  kbd { font-family: inherit; font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🗺️ 歐洲地圖著色</h1>
+  <input id="title" value="我的歐洲地圖" aria-label="地圖標題" maxlength="60">
+</header>
+<main>
+  <div id="mapWrap">
+    <svg id="map" role="img" aria-label="歐洲國家地圖"></svg>
+    <div class="zoom">
+      <button id="zin" title="放大">＋</button>
+      <button id="zout" title="縮小">－</button>
+      <button id="zreset" title="回到全圖" style="font-size:14px">⟲</button>
+    </div>
+    <div class="hint">點國家上色・按住拖曳可填多國・空白鍵＋拖曳 或 右鍵拖曳 移動地圖・滾輪縮放</div>
+    <div id="tip"></div>
+  </div>
+  <aside>
+    <section>
+      <h2>圖例與顏色（點選後在地圖上著色）</h2>
+      <div class="legend" id="legend"></div>
+      <button class="add" id="addColor">＋ 新增顏色</button>
+    </section>
+    <section>
+      <h2>工具</h2>
+      <div class="tools">
+        <label><input type="checkbox" id="showLabels" checked> 顯示國名</label>
+        <label><input type="checkbox" id="labelLang"> 國名顯示英文</label>
+        <button id="undo" title="Ctrl+Z">↶ 復原</button>
+        <button id="clear">清除全部顏色</button>
+        <button id="png">⬇ 下載圖片</button>
+        <button id="exportJson">💾 匯出存檔</button>
+        <button id="importJson" style="grid-column:1/-1">📂 開啟存檔</button>
+        <input type="file" id="file" accept=".json,application/json" hidden>
+      </div>
+    </section>
+    <section>
+      <h2>國家清單（小國也可從這裡點選）</h2>
+      <input id="search" placeholder="搜尋國家…" type="search">
+      <ul id="list"></ul>
+    </section>
+    <p class="foot">
+      快捷鍵：<kbd>1</kbd>–<kbd>9</kbd> 選顏色、<kbd>0</kbd> 橡皮擦、<kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原。<br>
+      作品會自動儲存在這台電腦的瀏覽器中。<br>
+      地圖資料：Natural Earth（公有領域）。邊界僅供教學使用。
+    </p>
+  </aside>
+</main>
+
+<script src="europe-data.js"></script>
+<script>
+(() => {
+  const DATA = window.EUROPE_MAP;
+  const NS = "http://www.w3.org/2000/svg";
+  const STORE = "europe-colouring-v1";
+  const DEFAULT_LEGEND = [
+    { color: "#e4572e", label: "" }, { color: "#f3a712", label: "" }, { color: "#ffd23f", label: "" },
+    { color: "#76b041", label: "" }, { color: "#17bebb", label: "" }, { color: "#2e86de", label: "" },
+    { color: "#8e6bd6", label: "" }, { color: "#e86fae", label: "" },
+  ];
+  const ERASER = -1;
+
+  // ---------- 狀態 ----------
+  let state = load() || { title: "我的歐洲地圖", legend: structuredClone(DEFAULT_LEGEND), fills: {}, labels: true, en: false };
+  let active = 0;
+  const history = [];
+
+  function load() {
+    try { return JSON.parse(localStorage.getItem(STORE)); } catch { return null; }
+  }
+  function save() { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch {} }
+  function snapshot() {
+    history.push(JSON.stringify({ legend: state.legend, fills: state.fills }));
+    if (history.length > 100) history.shift();
+  }
+
+  // ---------- 建立 SVG ----------
+  const svg = document.getElementById("map");
+  const W = DATA.width, H = DATA.height;
+  let view = { x: 0, y: 0, w: W, h: H };
+  const el = (tag, attrs, parent) => {
+    const n = document.createElementNS(NS, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(n);
+    return n;
+  };
+  const root = el("g", {}, svg);
+  el("rect", { x: -W, y: -H, width: W * 3, height: H * 3, fill: "#dbe9f3", class: "sea" }, root);
+  el("path", { d: DATA.graticule, class: "grat" }, root);
+  const bgG = el("g", {}, root);
+  DATA.background.forEach(d => el("path", { d, class: "bg" }, bgG));
+  const cG = el("g", {}, root);
+  const microG = el("g", {}, root);
+  const labelG = el("g", { class: "labels" }, root);
+
+  const nodes = {};   // id -> [path, circle?]
+  const byId = {};
+  DATA.countries.forEach(c => {
+    byId[c.id] = c;
+    const p = el("path", { d: c.d, class: "country", "data-id": c.id }, cG);
+    nodes[c.id] = [p];
+    if (c.micro) {
+      const r = el("circle", { cx: c.x, cy: c.y, r: 4.5, class: "micro", "data-id": c.id }, microG);
+      nodes[c.id].push(r);
+    }
+    const t = el("text", { x: c.x, y: c.micro ? c.y - 9 : c.y }, labelG);
+    if (c.micro || ["MK", "ME", "XK", "SI", "BA", "AM", "MD", "BE", "NL", "CY", "AL", "CH", "AZ", "GE", "EE", "LV", "LT", "DK", "CZ", "SK", "AT", "HR", "RS"].includes(c.id)) t.classList.add("small");
+    t.dataset.id = c.id;
+  });
+
+  function setView() { svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`); }
+  setView();
+
+  // ---------- 繪製 ----------
+  function colorOf(id) {
+    const i = state.fills[id];
+    return i != null && state.legend[i] ? state.legend[i].color : null;
+  }
+  function paintCountry(id) {
+    const col = colorOf(id) || "var(--land)";
+    nodes[id].forEach(n => n.style.fill = col);
+  }
+  function renderLabels() {
+    labelG.classList.toggle("hidden", !state.labels);
+    labelG.querySelectorAll("text").forEach(t => {
+      const c = byId[t.dataset.id];
+      t.textContent = state.en ? c.en : c.zh;
+    });
+  }
+  function renderAll() {
+    DATA.countries.forEach(c => paintCountry(c.id));
+    renderLegend(); renderList(); renderLabels();
+    document.getElementById("title").value = state.title;
+    document.getElementById("showLabels").checked = state.labels;
+    document.getElementById("labelLang").checked = state.en;
+  }
+
+  // ---------- 圖例 ----------
+  const legendEl = document.getElementById("legend");
+  function counts() {
+    const n = state.legend.map(() => 0);
+    Object.values(state.fills).forEach(i => { if (n[i] != null) n[i]++; });
+    return n;
+  }
+  function renderLegend() {
+    const n = counts();
+    legendEl.innerHTML = "";
+    state.legend.forEach((item, i) => {
+      const row = document.createElement("div");
+      row.className = "row" + (active === i ? " active" : "");
+      row.innerHTML = `
+        <div class="swatch" style="background:${item.color}" title="點兩下可換顏色">
+          <input type="color" value="${item.color}" aria-label="變更顏色">
+        </div>
+        <input class="label" placeholder="${i < 9 ? `顏色 ${i + 1}（輸入說明）` : "輸入說明"}" value="">
+        <span class="count">${n[i] || ""}</span>
+        <button class="del" title="刪除這個顏色" aria-label="刪除">×</button>`;
+      row.querySelector(".label").value = item.label;
+      const picker = row.querySelector("input[type=color]");
+      // 點色塊 = 選取；已選取時再點 = 打開調色盤
+      picker.addEventListener("click", e => { if (active !== i) { e.preventDefault(); select(i); } });
+      picker.addEventListener("input", e => {
+        item.color = e.target.value;
+        row.querySelector(".swatch").style.background = item.color;
+        Object.keys(state.fills).forEach(id => { if (state.fills[id] === i) paintCountry(id); });
+        renderList(); save();
+      });
+      picker.addEventListener("change", () => renderLegend());
+      row.querySelector(".label").addEventListener("focus", () => select(i, true));
+      row.querySelector(".label").addEventListener("input", e => { item.label = e.target.value; save(); });
+      row.querySelector(".del").addEventListener("click", e => { e.stopPropagation(); removeColor(i); });
+      row.addEventListener("click", e => { if (e.target === row || e.target.classList.contains("count")) select(i); });
+      legendEl.appendChild(row);
+    });
+    const er = document.createElement("div");
+    er.className = "row eraser" + (active === ERASER ? " active" : "");
+    er.innerHTML = `<div class="swatch"></div><span style="font-size:14px;padding:4px 6px">橡皮擦（清除顏色）</span><span></span><span></span>`;
+    er.addEventListener("click", () => select(ERASER));
+    legendEl.appendChild(er);
+  }
+  function select(i, quiet) {
+    active = i;
+    legendEl.querySelectorAll(".row").forEach((r, k) => {
+      const idx = k === state.legend.length ? ERASER : k;
+      r.classList.toggle("active", idx === active);
+    });
+    if (!quiet && document.activeElement && document.activeElement.classList.contains("label")) document.activeElement.blur();
+  }
+  function removeColor(i) {
+    snapshot();
+    const fills = {};
+    for (const [id, k] of Object.entries(state.fills)) {
+      if (k === i) continue;
+      fills[id] = k > i ? k - 1 : k;
+    }
+    state.fills = fills;
+    state.legend.splice(i, 1);
+    if (active >= state.legend.length) active = state.legend.length - 1;
+    save(); renderAll();
+  }
+  document.getElementById("addColor").addEventListener("click", () => {
+    snapshot();
+    const extra = ["#6d4c41", "#546e7a", "#c0ca33", "#00897b", "#d81b60", "#3949ab", "#fb8c00", "#7cb342"];
+    state.legend.push({ color: extra[state.legend.length % extra.length], label: "" });
+    active = state.legend.length - 1;
+    save(); renderLegend();
+  });
+
+  // ---------- 國家清單 ----------
+  const listEl = document.getElementById("list");
+  const searchEl = document.getElementById("search");
+  function renderList() {
+    const q = searchEl.value.trim().toLowerCase();
+    listEl.innerHTML = "";
+    DATA.countries.forEach(c => {
+      if (q && !c.zh.includes(q) && !c.en.toLowerCase().includes(q)) return;
+      const li = document.createElement("li");
+      const col = colorOf(c.id);
+      li.innerHTML = `<span class="dot" style="background:${col || "#fff"}"></span><span>${c.zh}</span><span class="en">${c.en}</span>`;
+      li.addEventListener("click", () => { snapshot(); apply(c.id); commit(); });
+      li.addEventListener("mouseenter", () => highlight(c.id, true));
+      li.addEventListener("mouseleave", () => highlight(c.id, false));
+      listEl.appendChild(li);
+    });
+  }
+  searchEl.addEventListener("input", renderList);
+
+  // ---------- 上色 ----------
+  function apply(id) {
+    if (active === ERASER || state.fills[id] === active) {
+      // 再點同色一次 = 取消（拖曳時不取消）
+      if (active === ERASER || !dragging) delete state.fills[id];
+    } else {
+      state.fills[id] = active;
+    }
+    paintCountry(id);
+  }
+  function commit() { save(); renderLegend(); renderList(); }
+  function highlight(id, on) {
+    nodes[id].forEach(n => n.classList.toggle("hover", on));
+    if (on) nodes[id].forEach(n => n.parentNode.appendChild(n));
+  }
+
+  // ---------- 滑鼠/觸控互動 ----------
+  const tip = document.getElementById("tip");
+  const wrap = document.getElementById("mapWrap");
+  let hoverId = null, dragging = false, painted = new Set();
+  let pan = null, spaceDown = false;
+
+  function idAt(e) {
+    const t = document.elementFromPoint(e.clientX, e.clientY);
+    return t && t.dataset ? t.dataset.id : null;
+  }
+  function showTip(e, id) {
+    if (!id) { tip.style.display = "none"; return; }
+    const c = byId[id], i = state.fills[id];
+    const lab = i != null && state.legend[i] ? (state.legend[i].label || `顏色 ${i + 1}`) : "";
+    tip.innerHTML = `${c.zh}<small>${c.en}</small>${lab ? `<br><small style="margin:0">▸ ${escapeHtml(lab)}</small>` : ""}`;
+    const r = wrap.getBoundingClientRect();
+    tip.style.left = (e.clientX - r.left) + "px";
+    tip.style.top = (e.clientY - r.top) + "px";
+    tip.style.display = "block";
+  }
+  function escapeHtml(s) { return s.replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch])); }
+
+  svg.addEventListener("contextmenu", e => e.preventDefault());
+  svg.addEventListener("pointerdown", e => {
+    svg.setPointerCapture(e.pointerId);
+    if (e.button === 2 || e.button === 1 || spaceDown) {
+      pan = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+      svg.classList.add("panning");
+      return;
+    }
+    if (e.button !== 0) return;
+    const id = idAt(e);
+    if (!id) { // 點海上 => 拖曳移動
+      pan = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+      svg.classList.add("panning");
+      return;
+    }
+    snapshot();
+    dragging = false; painted = new Set([id]);
+    apply(id);
+    dragging = true;
+  });
+  svg.addEventListener("pointermove", e => {
+    if (pan) {
+      const s = view.w / svg.clientWidth;
+      const k = Math.max(s, view.h / svg.clientHeight);
+      view.x = pan.vx - (e.clientX - pan.x) * k;
+      view.y = pan.vy - (e.clientY - pan.y) * k;
+      setView(); return;
+    }
+    const id = idAt(e);
+    if (id !== hoverId) {
+      if (hoverId) highlight(hoverId, false);
+      hoverId = id;
+      if (id) highlight(id, true);
+    }
+    showTip(e, id);
+    if (dragging && id && !painted.has(id)) { painted.add(id); apply(id); }
+  });
+  const end = () => {
+    if (pan) { pan = null; svg.classList.remove("panning"); }
+    if (dragging) { dragging = false; commit(); }
+  };
+  svg.addEventListener("pointerup", end);
+  svg.addEventListener("pointercancel", end);
+  svg.addEventListener("pointerleave", () => {
+    tip.style.display = "none";
+    if (hoverId) { highlight(hoverId, false); hoverId = null; }
+  });
+
+  // ---------- 縮放 ----------
+  function zoom(f, cx, cy) {
+    const nw = Math.min(W * 1.2, Math.max(W / 12, view.w * f));
+    const k = nw / view.w;
+    if (cx == null) { cx = view.x + view.w / 2; cy = view.y + view.h / 2; }
+    view.x = cx - (cx - view.x) * k;
+    view.y = cy - (cy - view.y) * k;
+    view.w = nw; view.h = view.h * k;
+    setView();
+  }
+  svg.addEventListener("wheel", e => {
+    e.preventDefault();
+    const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+    const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+    zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15, p.x, p.y);
+  }, { passive: false });
+  document.getElementById("zin").onclick = () => zoom(1 / 1.4);
+  document.getElementById("zout").onclick = () => zoom(1.4);
+  document.getElementById("zreset").onclick = () => { view = { x: 0, y: 0, w: W, h: H }; setView(); };
+
+  // ---------- 工具列 ----------
+  document.getElementById("title").addEventListener("input", e => { state.title = e.target.value; save(); });
+  document.getElementById("showLabels").addEventListener("change", e => { state.labels = e.target.checked; save(); renderLabels(); });
+  document.getElementById("labelLang").addEventListener("change", e => { state.en = e.target.checked; save(); renderLabels(); });
+  function undo() {
+    const last = history.pop();
+    if (!last) return;
+    const s = JSON.parse(last);
+    state.legend = s.legend; state.fills = s.fills;
+    if (active >= state.legend.length) active = state.legend.length - 1;
+    save(); renderAll();
+  }
+  document.getElementById("undo").onclick = undo;
+  document.getElementById("clear").onclick = () => {
+    if (!Object.keys(state.fills).length) return;
+    if (!confirm("確定要清除地圖上所有顏色嗎？（可以按「復原」救回）")) return;
+    snapshot(); state.fills = {}; save(); renderAll();
+  };
+  document.getElementById("exportJson").onclick = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+    download(blob, (state.title || "歐洲地圖") + ".json");
+  };
+  const fileEl = document.getElementById("file");
+  document.getElementById("importJson").onclick = () => fileEl.click();
+  fileEl.onchange = async () => {
+    const f = fileEl.files[0]; if (!f) return;
+    try {
+      const s = JSON.parse(await f.text());
+      if (!Array.isArray(s.legend) || typeof s.fills !== "object") throw 0;
+      snapshot();
+      state = Object.assign({ labels: true, en: false, title: "" }, s);
+      active = 0; save(); renderAll();
+    } catch { alert("這個檔案不是有效的地圖存檔。"); }
+    fileEl.value = "";
+  };
+  function download(blob, name) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // ---------- 匯出 PNG（含標題與圖例） ----------
+  document.getElementById("png").onclick = async () => {
+    const scale = 2, mapW = W, mapH = H;
+    const used = state.legend.map((l, i) => ({ ...l, i })).filter(l => l.label.trim() || counts()[l.i]);
+    const legendW = used.length ? 300 : 0, titleH = 70;
+    const clone = svg.cloneNode(true);
+    clone.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    clone.setAttribute("width", mapW); clone.setAttribute("height", mapH);
+    clone.querySelectorAll(".hover").forEach(n => n.classList.remove("hover"));
+    // 將 CSS 樣式內嵌到 SVG
+    const css = [...document.styleSheets[0].cssRules].map(r => r.cssText).join("\n")
+      .replace(/var\(--land\)/g, "#fbfaf7").replace(/var\(--border\)/g, "#3b4652");
+    const st = document.createElementNS(NS, "style"); st.textContent = css; clone.prepend(st);
+    clone.querySelectorAll("[style]").forEach(n => n.setAttribute("style", n.getAttribute("style").replace("var(--land)", "#fbfaf7")));
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" }));
+    const img = new Image();
+    await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = url; });
+    const cv = document.createElement("canvas");
+    cv.width = (mapW + legendW) * scale; cv.height = (mapH + titleH) * scale;
+    const g = cv.getContext("2d"); g.scale(scale, scale);
+    g.fillStyle = "#fff"; g.fillRect(0, 0, mapW + legendW, mapH + titleH);
+    const font = getComputedStyle(document.body).fontFamily;
+    g.fillStyle = "#1f2933"; g.font = `700 30px ${font}`; g.textBaseline = "middle";
+    g.fillText(state.title || "", 24, titleH / 2);
+    g.drawImage(img, 0, titleH, mapW, mapH);
+    URL.revokeObjectURL(url);
+    if (legendW) {
+      let y = titleH + 30;
+      g.font = `700 18px ${font}`; g.fillText("圖例", mapW + 24, y); y += 36;
+      g.font = `16px ${font}`;
+      used.forEach(l => {
+        g.fillStyle = l.color; g.fillRect(mapW + 24, y - 12, 26, 24);
+        g.strokeStyle = "rgba(0,0,0,.3)"; g.strokeRect(mapW + 24, y - 12, 26, 24);
+        g.fillStyle = "#1f2933";
+        const text = l.label.trim() || `顏色 ${l.i + 1}`;
+        wrapText(g, text, mapW + 60, y, legendW - 76).forEach((line, k) => g.fillText(line, mapW + 60, y + k * 20));
+        y += 36 + (wrapText(g, text, 0, 0, legendW - 76).length - 1) * 20;
+      });
+    }
+    g.fillStyle = "#9ca3af"; g.font = `11px ${font}`;
+    g.fillText("地圖資料：Natural Earth", mapW + legendW - 140, mapH + titleH - 12);
+    cv.toBlob(b => download(b, (state.title || "歐洲地圖") + ".png"));
+  };
+  function wrapText(g, text, x, y, max) {
+    const lines = []; let cur = "";
+    for (const ch of text) {
+      if (g.measureText(cur + ch).width > max && cur) { lines.push(cur); cur = ch; } else cur += ch;
+    }
+    lines.push(cur); return lines;
+  }
+
+  // ---------- 鍵盤 ----------
+  document.addEventListener("keydown", e => {
+    const typing = e.target.matches("input:not([type=checkbox]):not([type=color])");
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); undo(); return; }
+    if (typing) return;
+    if (e.code === "Space") { spaceDown = true; e.preventDefault(); }
+    if (/^[1-9]$/.test(e.key) && +e.key <= state.legend.length) select(+e.key - 1);
+    if (e.key === "0") select(ERASER);
+    if (e.key === "+" || e.key === "=") zoom(1 / 1.4);
+    if (e.key === "-") zoom(1.4);
+  });
+  document.addEventListener("keyup", e => { if (e.code === "Space") spaceDown = false; });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>
